@@ -1,4 +1,4 @@
-import { mod, shift } from "./platform";
+import { mod, shift, alt } from "./platform";
 
 export interface Shortcut {
   keys: string[];
@@ -46,6 +46,7 @@ export const shortcutCategories: ShortcutCategory[] = [
       { keys: [mod, "K"], description: "Add / edit link" },
       { keys: [mod, "F"], description: "Find in note" },
       { keys: [mod, shift, "C"], description: "Copy & Export" },
+      { keys: [mod, alt, "C"], description: "Copy selection as Markdown" },
       { keys: [mod, shift, "P"], description: "Print / Export as PDF" },
       { keys: [mod, shift, "M"], description: "Markdown source" },
       { keys: [mod, shift, "Enter"], description: "Focus mode" },

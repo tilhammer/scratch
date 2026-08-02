@@ -30,10 +30,8 @@ import {
   Plugin,
   PluginKey,
   TextSelection,
-  type Selection,
 } from "@tiptap/pm/state";
 import type { Slice } from "@tiptap/pm/model";
-import { CellSelection } from "@tiptap/pm/tables";
 import tippy, { type Instance as TippyInstance } from "tippy.js";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -111,22 +109,6 @@ import {
   MarkdownOffIcon,
   FolderPlusIcon,
 } from "../icons";
-
-// Whether `selection` covers the entire content of its bounding block(s),
-// as opposed to a partial/inline cut. Selection.content() (called via
-// view.serializeForClipboard in the copy handler below) always preserves
-// the ancestor block's node type (heading, codeBlock, frontmatter, etc.)
-// regardless of whether the selection is partial or spans the whole block
-// - Slice.openStart/openEnd can't be used to tell these apart (both cases
-// produce the same depth) - so this checks $from/$to position instead.
-function isWholeBlockSelection(selection: Selection): boolean {
-  if (selection instanceof NodeSelection) return true;
-  if (selection instanceof CellSelection) return true;
-  return (
-    selection.$from.parentOffset === 0 &&
-    selection.$to.parentOffset === selection.$to.parent.content.size
-  );
-}
 
 function serializeSliceToMarkdown(
   editor: TiptapEditor | null,
@@ -1181,6 +1163,8 @@ export function Editor({
           const { selection } = view.state;
           if (!clipboardData || selection.empty) return false;
 
+          // Always plain text + HTML here, never markdown - Ctrl+Alt+C
+          // (handleCopyMarkdown) is the deliberate action for that.
           const { dom, slice } = view.serializeForClipboard(
             selection.content(),
           );
@@ -1189,21 +1173,11 @@ export function Editor({
             slice.content.size,
             "\n\n",
           );
-          const markdown = isWholeBlockSelection(selection)
-            ? serializeSliceToMarkdown(editorRef.current, slice)
-            : null;
 
           event.preventDefault();
           clipboardData.clearData();
           clipboardData.setData("text/html", dom.innerHTML);
           clipboardData.setData("text/plain", plainText);
-          if (markdown !== null) {
-            try {
-              clipboardData.setData("text/markdown", markdown);
-            } catch {
-              // Some platform clipboards only accept plain text and HTML.
-            }
-          }
 
           return true;
         },
@@ -1933,10 +1907,22 @@ export function Editor({
   }, [currentNote?.id, editor, updateSearchDecorations]);
 
   // Copy handlers
+  // Copies the current selection as markdown, or the whole note if nothing
+  // is selected. This is the deliberate escape hatch for markdown structure
+  // that Ctrl+C itself no longer preserves (see the copy handler above).
   const handleCopyMarkdown = useCallback(async () => {
     if (!editor) return;
     try {
-      const markdown = getMarkdown(editor);
+      const { selection } = editor.state;
+      let markdown: string;
+      if (!selection.empty) {
+        const { slice } = editor.view.serializeForClipboard(
+          selection.content(),
+        );
+        markdown = serializeSliceToMarkdown(editor, slice) ?? getMarkdown(editor);
+      } else {
+        markdown = getMarkdown(editor);
+      }
       await invoke("copy_to_clipboard", { text: markdown });
       toast.success("Copied as Markdown");
     } catch (error) {
@@ -1944,6 +1930,25 @@ export function Editor({
       toast.error("Failed to copy");
     }
   }, [editor, getMarkdown]);
+
+  // Cmd/Ctrl+Alt+C to copy the current selection (or whole note) as Markdown.
+  // e.code is checked rather than e.key because Alt/Option remaps e.key to
+  // a special character on macOS.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.altKey &&
+        !e.shiftKey &&
+        e.code === "KeyC"
+      ) {
+        e.preventDefault();
+        handleCopyMarkdown();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [handleCopyMarkdown]);
 
   const handleCopyPlainText = useCallback(async () => {
     if (!editor) return;
