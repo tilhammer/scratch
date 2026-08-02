@@ -30,8 +30,10 @@ import {
   Plugin,
   PluginKey,
   TextSelection,
+  type Selection,
 } from "@tiptap/pm/state";
 import type { Slice } from "@tiptap/pm/model";
+import { CellSelection } from "@tiptap/pm/tables";
 import tippy, { type Instance as TippyInstance } from "tippy.js";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -109,6 +111,22 @@ import {
   MarkdownOffIcon,
   FolderPlusIcon,
 } from "../icons";
+
+// Whether `selection` covers the entire content of its bounding block(s),
+// as opposed to a partial/inline cut. Selection.content() (called via
+// view.serializeForClipboard in the copy handler below) always preserves
+// the ancestor block's node type (heading, codeBlock, frontmatter, etc.)
+// regardless of whether the selection is partial or spans the whole block
+// - Slice.openStart/openEnd can't be used to tell these apart (both cases
+// produce the same depth) - so this checks $from/$to position instead.
+function isWholeBlockSelection(selection: Selection): boolean {
+  if (selection instanceof NodeSelection) return true;
+  if (selection instanceof CellSelection) return true;
+  return (
+    selection.$from.parentOffset === 0 &&
+    selection.$to.parentOffset === selection.$to.parent.content.size
+  );
+}
 
 function serializeSliceToMarkdown(
   editor: TiptapEditor | null,
@@ -1171,7 +1189,9 @@ export function Editor({
             slice.content.size,
             "\n\n",
           );
-          const markdown = serializeSliceToMarkdown(editorRef.current, slice);
+          const markdown = isWholeBlockSelection(selection)
+            ? serializeSliceToMarkdown(editorRef.current, slice)
+            : null;
 
           event.preventDefault();
           clipboardData.clearData();
