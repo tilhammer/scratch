@@ -1826,7 +1826,7 @@ export function Editor({
   // Keyboard shortcut for Cmd+Shift+C to open copy menu
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "c") {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         setCopyMenuOpen(true);
       }
@@ -1931,16 +1931,20 @@ export function Editor({
     }
   }, [editor, getMarkdown]);
 
-  // Cmd/Ctrl+Alt+C to copy the current selection (or whole note) as Markdown.
-  // e.code is checked rather than e.key because Alt/Option remaps e.key to
-  // a special character on macOS.
+  // Cmd/Ctrl+Alt+M to copy the current selection (or whole note) as Markdown.
+  // Not Alt+C: that's @tiptap/extension-code-block's built-in "toggle code
+  // block" shortcut (Mod-Alt-c), confirmed in node_modules - binding the
+  // same combo here fought with it and toggled a code block instead of
+  // copying. e.code is checked rather than e.key because Alt/Option remaps
+  // e.key to a special character on macOS (same reason Ctrl/Cmd+Alt+F does
+  // this elsewhere in this file, for "open replace").
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         (e.metaKey || e.ctrlKey) &&
         e.altKey &&
         !e.shiftKey &&
-        e.code === "KeyC"
+        e.code === "KeyM"
       ) {
         e.preventDefault();
         handleCopyMarkdown();
