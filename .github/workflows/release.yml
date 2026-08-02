@@ -59,15 +59,14 @@ jobs:
       - name: Build and release
         uses: tauri-apps/tauri-action@v0
         env:
+          # No Apple/updater signing secrets on this fork - and that's fine.
+          # Leaving these unset entirely (rather than referencing
+          # secrets.X for a secret that doesn't exist, which GitHub expands
+          # to an empty string) matters: Tauri treats a genuinely absent key
+          # as "signing not configured" and just warns, but a present-but-
+          # empty key gets parsed as an actual (invalid) minisign key and
+          # hard-fails the build ("Missing comment in secret key").
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "Scratch v__VERSION__"
@@ -77,66 +76,9 @@ jobs:
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
 
-  # The deb ships as "scratch", which collides with an unrelated package in
-  # the Ubuntu repos (#119). Repack it as "scratch-notes" after all platform
-  # builds finish, re-sign it, and point the updater manifest at the new
-  # asset. Runs last so the latest.json swap can't race the matrix jobs.
-  rename-deb-package:
-    needs: build-and-release
-    runs-on: ubuntu-22.04
-
-    steps:
-      # Don't persist the git token: npm ci runs lifecycle scripts, and the
-      # gh/signer steps below only use env vars
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Repack deb as scratch-notes and update release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          tag="v${version}"
-          old_deb="Scratch_${version}_amd64.deb"
-          new_deb="scratch-notes_${version}_amd64.deb"
-          work=$(mktemp -d)
-
-          gh release download "$tag" --pattern "$old_deb" --dir "$work"
-          gh release download "$tag" --pattern latest.json --dir "$work"
-
-          # Replaces (without Conflicts) lets dpkg take over the files of an
-          # installed old-name deb, so in-app updates keep working for
-          # existing users.
-          dpkg-deb -R "$work/$old_deb" "$work/pkg"
-          sed -i 's/^Package: scratch$/Package: scratch-notes/' "$work/pkg/DEBIAN/control"
-          grep -q '^Package: scratch-notes$' "$work/pkg/DEBIAN/control"
-          echo "Replaces: scratch" >> "$work/pkg/DEBIAN/control"
-          dpkg-deb -b --root-owner-group "$work/pkg" "$work/$new_deb"
-
-          # Re-sign the repacked deb and swap the updater manifest entry;
-          # the signer CLI reads the key and password from the env vars.
-          npm run tauri -- signer sign "$work/$new_deb"
-          jq --arg sig "$(cat "$work/${new_deb}.sig")" \
-             --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${new_deb}" \
-             '.platforms["linux-x86_64-deb"].url = $url
-              | .platforms["linux-x86_64-deb"].signature = $sig' \
-             "$work/latest.json" > "$work/latest.json.new"
-          mv "$work/latest.json.new" "$work/latest.json"
-
-          gh release upload "$tag" "$work/$new_deb" "$work/${new_deb}.sig" --clobber
-          gh release upload "$tag" "$work/latest.json" --clobber
-          gh release delete-asset "$tag" "$old_deb" -y
-          gh release delete-asset "$tag" "${old_deb}.sig" -y
+  # Upstream also runs a rename-deb-package job here (repacks the .deb as
+  # "scratch-notes" to dodge an Ubuntu repo name collision, then re-signs it
+  # for the updater). Dropped on this fork: it requires an actual signing
+  # key to re-sign with, which we don't have or want here, and the naming
+  # collision it works around only matters for public apt distribution, not
+  # a personal build.
